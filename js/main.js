@@ -12,6 +12,7 @@ const toast = document.getElementById('toast');
 const emptyState = document.getElementById('empty-state');
 const loadingState = document.getElementById('loading-state');
 const loadingBar = document.getElementById('loading-bar');
+const loadingText = document.getElementById('loading-text');
 const errorState = document.getElementById('error-state');
 const errorText = document.getElementById('error-text');
 
@@ -19,9 +20,15 @@ const errorText = document.getElementById('error-text');
 // 资产编号到模型路径的映射。编号不带扩展名时，自动探测以下格式。
 // 如需自定义（改名、换目录），在 MODEL_MAP 中覆盖即可。
 const MODEL_DIR = 'models/';
-const PROBE_EXTS = ['glb', '3mf', 'stl', 'ply', 'obj', 'gltf'];
+const PROBE_EXTS = ['glb', 'gltf', '3mf', 'stl', 'step', 'stp', 'ply', 'obj'];
 const MODEL_MAP = {
   // 'A001': 'models/custom-name.glb',
+};
+
+/** 各格式的解析阶段提示 */
+const STAGE_TEXT = {
+  engine: '正在加载 CAD 解析引擎（首次需下载约 7.6MB）…',
+  parse: '正在解析模型数据…',
 };
 
 // ---- 初始化引擎 ----
@@ -50,7 +57,7 @@ function showToast(message, type = 'info') {
  */
 async function resolveModelPath(id) {
   if (MODEL_MAP[id]) return { url: MODEL_MAP[id], found: true };
-  const hasExt = /\.(glb|gltf|3mf|stl|ply|obj)$/i.test(id);
+  const hasExt = /\.(glb|gltf|3mf|stl|ply|obj|step|stp|igs|iges)$/i.test(id);
   if (hasExt) return { url: MODEL_DIR + id, found: true };
 
   for (const ext of PROBE_EXTS) {
@@ -78,20 +85,25 @@ function onModelReady(title) {
 async function loadById(id) {
   setState('loading');
   loadingBar.style.width = '0';
+  loadingText.textContent = '正在加载模型…';
   const { url, found } = await resolveModelPath(id);
   if (!found) {
     setState('error');
-    errorText.textContent = `未找到资产 ${id} 对应的模型。支持格式：GLB、GLTF、3MF、STL、PLY、OBJ。`;
+    errorText.textContent = `未找到资产 ${id} 对应的模型。支持格式：GLB、GLTF、3MF、STL、STEP/STP、PLY、OBJ。`;
     return;
   }
   viewer.loadFromURL(url, {
     onProgress: (ratio) => {
       loadingBar.style.width = `${Math.round(ratio * 100)}%`;
     },
+    onStatus: (stage) => {
+      loadingText.textContent = STAGE_TEXT[stage] || '正在加载模型…';
+    },
     onLoad: () => onModelReady(id),
-    onError: () => {
+    onError: (err) => {
       setState('error');
-      errorText.textContent = `资产 ${id} 的模型文件加载失败（${url}）。`;
+      errorText.textContent =
+        `资产 ${id} 的模型文件加载失败（${url}）。` + (err && err.message ? ` ${err.message}` : '');
     },
   });
 }
@@ -100,14 +112,19 @@ async function loadById(id) {
 function loadByPath(url) {
   setState('loading');
   loadingBar.style.width = '0';
+  loadingText.textContent = '正在加载模型…';
   viewer.loadFromURL(url, {
     onProgress: (ratio) => {
       loadingBar.style.width = `${Math.round(ratio * 100)}%`;
     },
+    onStatus: (stage) => {
+      loadingText.textContent = STAGE_TEXT[stage] || '正在加载模型…';
+    },
     onLoad: () => onModelReady(url.split('/').pop()),
-    onError: () => {
+    onError: (err) => {
       setState('error');
-      errorText.textContent = `模型文件加载失败（${url}）。`;
+      errorText.textContent =
+        `模型文件加载失败（${url}）。` + (err && err.message ? ` ${err.message}` : '');
     },
   });
 }
