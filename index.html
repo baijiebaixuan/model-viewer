@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D 资产查看器</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部标题栏 -->
+    <header class="toolbar">
+      <div class="brand">3D 资产查看器</div>
+      <div id="model-title" class="model-title"></div>
+      <div class="tools">
+        <button id="btn-reset" class="btn" title="重置视角">重置视角</button>
+        <button id="btn-fullscreen" class="btn" title="全屏">全屏</button>
+      </div>
+    </header>
+
+    <!-- 主视口 -->
+    <main class="stage">
+      <div id="viewport" class="viewport">
+        <!-- 空状态：未带资产编号 -->
+        <div id="empty-state" class="overlay" hidden>
+          <div class="state-card">
+            <div class="state-icon"></div>
+            <h2>请通过二维码访问</h2>
+            <p>本页面用于展示指定资产，请在网址中附带资产编号，例如：</p>
+            <code>?id=A001</code>
+          </div>
+        </div>
+
+        <!-- 加载状态 -->
+        <div id="loading-state" class="overlay" hidden>
+          <div class="state-card">
+            <div class="spinner"></div>
+            <p>正在加载模型…</p>
+            <div class="progress-track"><div id="loading-bar" class="progress-bar"></div></div>
+          </div>
+        </div>
+
+        <!-- 错误状态 -->
+        <div id="error-state" class="overlay" hidden>
+          <div class="state-card">
+            <div class="state-icon error"></div>
+            <h2>加载失败</h2>
+            <p id="error-text"></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 底部信息栏 -->
+      <div id="info-bar" class="info-bar" hidden>
+        <span class="info-stat">网格 <b id="stat-meshes">0</b></span>
+        <span class="info-stat">三角面 <b id="stat-triangles">0</b></span>
+        <span class="info-tip">拖动旋转 · 滚轮缩放</span>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
