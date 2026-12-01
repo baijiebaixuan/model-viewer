@@ -367,6 +367,88 @@ export function parse3MF(buffer) {
     return null;
   };
 
+  // ---- 切片工程配置里的颜色（Bambu Studio / Orca / MakerWorld 下载的文件）----
+  // 这类 3MF 的几何体里没有任何材质节点，颜色写在工程配置中：
+  //   Metadata/project_settings.config → filament_colour 数组（1 号、2 号耗材的颜色）
+  //   Metadata/model_settings.config   → 每个对象/部件用第几号耗材（extruder）
+  // 只读几何的解析器（含 three 官方 3MFLoader）因此一律显示白色。
+  const readProjectFilamentColors = () => {
+    const data = resolveEntry('Metadata/project_settings.config');
+    if (!data) return null;
+    try {
+      const json = JSON.parse(TEXT_DECODER.decode(data));
+      const list = json && json.filament_colour;
+      if (!Array.isArray(list) || list.length === 0) return null;
+      return list.map((hex) => parseColor(hex));
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const readModelSettings = () => {
+    const data = resolveEntry('Metadata/model_settings.config');
+    if (!data) return null;
+    const text = TEXT_DECODER.decode(data);
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    const root = doc.documentElement;
+    if (!root) return null;
+
+    const readExtruder = (node) => {
+      for (const md of childrenOf(node, 'metadata')) {
+        if (md.getAttribute('key') === 'extruder') {
+          const n = parseInt(md.getAttribute('value'), 10);
+          return Number.isFinite(n) && n > 0 ? n : null;
+        }
+      }
+      return null;
+    };
+
+    const settings = new Map();
+    for (const objNode of childrenOf(root, 'object')) {
+      const id = objNode.getAttribute('id');
+      if (id == null) continue;
+      const entry = { defaultExtruder: readExtruder(objNode), parts: new Map() };
+      for (const partNode of childrenOf(objNode, 'part')) {
+        const partId = partNode.getAttribute('id');
+        const extruder = readExtruder(partNode);
+        if (partId != null && extruder) entry.parts.set(partId, extruder);
+      }
+      settings.set(id, entry);
+    }
+    return settings.size ? settings : null;
+  };
+
+  const filamentColors = readProjectFilamentColors();
+  const objectSettings = readModelSettings();
+
+  /** 耗材序号（1 起）→ 颜色；未配置时返回 null */
+  const colorOfExtruder = (n) => {
+    if (!filamentColors || !n) return null;
+    return filamentColors[n - 1] || null;
+  };
+
+  /**
+   * 把工程配置的颜色刷到实例上。
+   * 只改「没有自身颜色」的材质（几何体里的 colorgroup / basematerials 优先），
+   * 并克隆材质，避免影响共享缓存里的其它实例。
+   */
+  const applyExtruderColor = (object3D, color) => {
+    if (!color) return;
+    object3D.traverse((child) => {
+      if (!child.isMesh || !child.material) return;
+      const single = !Array.isArray(child.material);
+      const mats = single ? [child.material] : child.material;
+      const next = mats.map((m) => {
+        if (!m || !m.userData || !m.userData.usesDefaultColor) return m;
+        const cloned = m.clone();
+        cloned.color.setRGB(color.r, color.g, color.b);
+        cloned.userData.usesDefaultColor = false;
+        return cloned;
+      });
+      child.material = single ? next[0] : next;
+    });
+  };
+
   // ---- 资源查找：先找本部件，再找主部件，最后全局搜索 ----
   // 切片软件会把 colorgroup 留在 3dmodel.model，而把实体放到 3D/Objects/*.model，
   // 因此 pid 必须跨部件解析，否则颜色会全部丢失。
@@ -538,7 +620,10 @@ export function parse3MF(buffer) {
         // 整个对象单色：直接用材质颜色，省掉顶点色内存
         material.color.setRGB(firstColor.r, firstColor.g, firstColor.b);
       } else {
+        // 几何体本身没有颜色：登记为「可被工程配置覆盖」，
+        // 由上层按耗材号刷色（MakerWorld / Bambu 工程文件的情况）
         material.color.setRGB(DEFAULT_COLOR.r, DEFAULT_COLOR.g, DEFAULT_COLOR.b);
+        material.userData.usesDefaultColor = true;
       }
 
       const meshObject = new THREE.Mesh(geometry, material);
@@ -614,6 +699,7 @@ export function parse3MF(buffer) {
     }
 
     if (def.components.length && depth < 32) {
+      const settings = objectSettings ? objectSettings.get(String(objectId)) : null;
       for (const component of def.components) {
         const targetPart =
           (component.path ? findPartByPath(component.path) : null) || partName;
@@ -621,6 +707,12 @@ export function parse3MF(buffer) {
         if (!built) continue;
         const instance = built.clone(true);
         if (component.transform) instance.applyMatrix4(component.transform);
+        // 部件号对应耗材号：MakerWorld / Bambu 工程文件就是靠这个上色的
+        if (settings) {
+          const extruder =
+            settings.parts.get(String(component.objectId)) || settings.defaultExtruder;
+          applyExtruderColor(instance, colorOfExtruder(extruder));
+        }
         group.add(instance);
       }
     }
@@ -634,12 +726,28 @@ export function parse3MF(buffer) {
   content.name = '3MF';
 
   const buildItems = rootPart ? rootPart.build : [];
+
+  // 对象本身直接带网格时，用对象级的默认耗材上色；
+  // 带组件的对象已在组件循环里逐部件上过色，这里不再覆盖。
+  const paintByObjectDefault = (instance, objectId, rootPartDef) => {
+    if (!objectSettings) return;
+    const def = rootPartDef && rootPartDef.objects.get(String(objectId));
+    if (def && def.components && def.components.length) return;
+    const settings = objectSettings.get(String(objectId));
+    if (!settings) return;
+    applyExtruderColor(instance, colorOfExtruder(settings.defaultExtruder));
+  };
+
   if (buildItems.length === 0) {
     // 没有 build 节点时，把主部件里所有网格对象都放进来
     if (rootPart) {
       for (const id of rootPart.objects.keys()) {
         const built = getObject3D(rootPartName, id, 0);
-        if (built) content.add(built.clone(true));
+        if (built) {
+          const instance = built.clone(true);
+          paintByObjectDefault(instance, id, rootPart);
+          content.add(instance);
+        }
       }
     }
   } else {
@@ -650,6 +758,7 @@ export function parse3MF(buffer) {
       if (!built) continue;
       const instance = built.clone(true);
       if (item.transform) instance.applyMatrix4(item.transform);
+      paintByObjectDefault(instance, item.objectId, rootPart);
       content.add(instance);
     }
   }
