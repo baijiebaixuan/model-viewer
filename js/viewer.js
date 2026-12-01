@@ -6,6 +6,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { GLTFMaterialsPbrSpecularGlossinessExtension } from './pbrSpecularGlossiness.js';
 
 /**
  * 3D 模型查看器核心引擎。
@@ -67,11 +68,11 @@ export class ModelViewer {
 
     // ---- 加载器 ----
     this.dracoLoader = new DRACOLoader();
-    this.dracoLoader.setDecoderPath(
-      'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/'
-    );
+    this.dracoLoader.setDecoderPath('./vendor/three/addons/libs/draco/');
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
+    // 兼容旧版 KHR_materials_pbrSpecularGlossiness 扩展，恢复这类模型的贴图颜色
+    this.gltfLoader.register((parser) => new GLTFMaterialsPbrSpecularGlossinessExtension(parser));
     this.stlLoader = new STLLoader();
     this.threeMFLoader = new ThreeMFLoader();
     this.plyLoader = new PLYLoader();
@@ -290,7 +291,8 @@ export class ModelViewer {
           metalness: 0.0,
           roughness: 1.0,
         });
-        if (src.dispose) src.dispose();
+        // 不在此处 dispose 原材质：其贴图引用会被新材质继续使用，
+        // 过早释放可能导致贴图丢失。原材质随模型生命周期结束时统一清理。
         return normalized;
       });
       child.material = Array.isArray(child.material) ? converted : converted[0];
